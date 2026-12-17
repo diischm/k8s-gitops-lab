@@ -1,0 +1,22 @@
+# Checkov config. CI scans the chart as rendered with `helm template -n cronrack`, i.e. what ArgoCD applies.
+# Every skip below is a deliberate decision, not noise suppression. Revisit the ones marked TODO.
+framework:
+  - kubernetes
+compact: true
+quiet: true
+skip-check:
+  # CPU limits cause CFS throttling on a 2-core i3; requests are set, limits deliberately are not.
+  - CKV_K8S_11
+  # Tags are immutable sha-xxxxxxx tags and pullPolicy IfNotPresent is correct for them.
+  - CKV_K8S_15
+  # TODO: the scheduler container has no liveness/readiness probe. Needs an endpoint or exec probe in the app.
+  - CKV_K8S_8
+  - CKV_K8S_9
+  # TODO: pin images by digest (promote job could write image.digest). GHCR tags are mutable in principle.
+  - CKV_K8S_43
+  # TODO: set automountServiceAccountToken: false once confirmed CronRack never calls the Kubernetes API.
+  - CKV_K8S_38
+  # The app reads its config (including secrets) from env vars; moving to files needs app changes.
+  - CKV_K8S_35
+  # TODO: add a NetworkPolicy (ingress from Traefik only). k3s enforces NetworkPolicy via kube-router.
+  - CKV2_K8S_6

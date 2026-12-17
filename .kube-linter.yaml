@@ -1,0 +1,5 @@
+# kube-linter config. Run: kube-linter lint charts/cronrack --config .kube-linter.yaml
+# Default built-in checks only. Exclusions must say why.
+checks:
+  addAllBuiltIn: false
+  exclude: []

@@ -59,6 +59,18 @@ argocd/             ArgoCD Application definition
 Manual changes to the cluster are treated as drift: ArgoCD runs with **self-heal**, so the
 cluster always converges back to what is in this repo.
 
+## CI checks on this repo
+
+`.github/workflows/validate.yaml` runs on every pull request and push to `main`:
+
+| Job | What it catches |
+|---|---|
+| kubeconform | `helm lint`, then schema validation of the rendered chart, the ArgoCD Application (CRD schema) and the reference manifests |
+| kube-linter | Kubernetes best-practice checks on the chart (`.kube-linter.yaml`) |
+| Checkov | Security policy checks on the chart as ArgoCD renders it (`.checkov.yaml`, each skip explained) |
+| Trivy | Misconfiguration scan of the chart (`.trivyignore`) and a secret scan of the whole repo |
+| trivy-image | CVE scan of the image tag in `values.yaml`: daily, on `main`, and on `deploy/*` PRs |
+
 ## Design decisions
 
 | Decision                                          | Why                                                                                                                                                      |
@@ -108,7 +120,7 @@ cluster always converges back to what is in this repo.
 - [x] TLS with a Let's Encrypt certificate via Tailscale
 - [x] CronRack agents on both nodes
 - [ ] CI promote job (built, rolling out)
-- [ ] Add the GitHub CI scans on the k8s git ops repo
+- [x] CI checks on this repo (kubeconform, kube-linter, Checkov, Trivy)
 - [ ] Provision the nodes with Ansible, then rebuild from scratch to prove it
 - [ ] Secrets via an external store (Vault, HashiCorp or External Secrets Operator)
 - [ ] Prometheus, Grafana and Node Exporter for cluster metrics

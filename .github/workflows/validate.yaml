@@ -1,0 +1,136 @@
+name: validate
+
+# Schema validation, lint and security scans for everything ArgoCD deploys from this repo.
+# Every third-party action is pinned to a commit SHA and every downloaded binary is checked
+# against a pinned sha256. Tags are not trusted: trivy-action's tags were hijacked in
+# March 2026 (CVE-2026-33634), which is why Trivy is installed from its release tarball here.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Daily at 05:17 UTC: re-scan the deployed image for CVEs published after it was built.
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v4.3.3
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  KUBE_LINTER_VERSION: v0.8.3
+  KUBE_LINTER_SHA256: 1a6d8419b11971372971fdbc22682b684ebfb7cf1c39591662d1b6ca736c41df
+  CHECKOV_VERSION: 3.4.15
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  CHART: charts/cronrack
+  NAMESPACE: cronrack
+
+jobs:
+  kubeconform:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install kubeconform
+        run: |
+          curl -sSfLo /tmp/kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tgz" | sha256sum -c -
+          sudo tar xzf /tmp/kubeconform.tgz -C /usr/local/bin kubeconform
+      - name: helm lint
+        run: helm lint "$CHART" --strict
+      - name: Render chart
+        run: helm template cronrack "$CHART" --namespace "$NAMESPACE" > /tmp/cronrack.yaml
+      - name: Validate schemas
+        # CRDs (ArgoCD Application) are validated against the datree CRDs catalog.
+        # apps/ and manifests/ are not deployed, but are kept valid so they stay useful as reference.
+        run: |
+          kubeconform -strict -summary -output pretty \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /tmp/cronrack.yaml argocd apps manifests
+
+  kube-linter:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install kube-linter
+        run: |
+          curl -sSfLo /tmp/kube-linter.tgz "https://github.com/stackrox/kube-linter/releases/download/${KUBE_LINTER_VERSION}/kube-linter-linux.tar.gz"
+          echo "${KUBE_LINTER_SHA256}  /tmp/kube-linter.tgz" | sha256sum -c -
+          sudo tar xzf /tmp/kube-linter.tgz -C /usr/local/bin kube-linter
+      - name: Lint chart
+        run: kube-linter lint "$CHART" --config .kube-linter.yaml
+
+  checkov:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Checkov
+        run: pip install "checkov==${CHECKOV_VERSION}"
+      - name: Render chart
+        # Scan the manifests exactly as ArgoCD renders them. Checkov's own helm framework
+        # renders without a namespace, which produces false "default namespace" findings.
+        run: helm template cronrack "$CHART" --namespace "$NAMESPACE" > /tmp/cronrack.yaml
+      - name: Scan
+        run: checkov -f /tmp/cronrack.yaml --config-file .checkov.yaml
+
+  trivy:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Trivy
+        run: |
+          curl -sSfLo /tmp/trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  /tmp/trivy.tgz" | sha256sum -c -
+          sudo tar xzf /tmp/trivy.tgz -C /usr/local/bin trivy
+      - name: Misconfiguration scan (chart)
+        run: trivy config --ignorefile .trivyignore --exit-code 1 "$CHART"
+      - name: Secret scan (whole repo)
+        run: trivy fs --scanners secret --exit-code 1 .
+
+  trivy-image:
+    # The deployed image is scanned at build time in the app repo. This job re-scans the tag
+    # that is actually in values.yaml, daily, so CVEs published after the build still surface.
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'deploy/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Trivy
+        run: |
+          curl -sSfLo /tmp/trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  /tmp/trivy.tgz" | sha256sum -c -
+          sudo tar xzf /tmp/trivy.tgz -C /usr/local/bin trivy
+      - name: Resolve deployed image
+        id: image
+        run: echo "ref=$(yq '.image.repository + ":" + .image.tag' "$CHART/values.yaml")" >> "$GITHUB_OUTPUT"
+      - name: Scan image
+        # Needs this repo to have read access to the ghcr.io/diischm/cronrack package
+        # (package settings > Manage Actions access > add k8s-gitops-lab).
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE"
