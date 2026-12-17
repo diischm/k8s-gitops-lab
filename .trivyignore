@@ -1,0 +1,7 @@
+# Trivy misconfiguration ignores for the CronRack chart. Keep in sync with .checkov.yaml.
+# CPU limits deliberately unset (throttling on a 2-core node); see .checkov.yaml CKV_K8S_11.
+AVD-KSV-0011
+KSV-0011
+# "Untrusted registry": ghcr.io/diischm is our own registry; Trivy's trusted list is a public default.
+AVD-KSV-0125
+KSV-0125
