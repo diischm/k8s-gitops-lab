@@ -119,7 +119,7 @@ cluster always converges back to what is in this repo.
 - [x] CronRack deployed via Helm chart and ArgoCD
 - [x] TLS with a Let's Encrypt certificate via Tailscale
 - [x] CronRack agents on both nodes
-- [ ] CI promote job (built, rolling out)
+- [x] CI promote job (built, rolling out)
 - [x] CI checks on this repo (kubeconform, kube-linter, Checkov, Trivy)
 - [ ] Provision the nodes with Ansible, then rebuild from scratch to prove it
 - [ ] Secrets via an external store (Vault, HashiCorp or External Secrets Operator)
